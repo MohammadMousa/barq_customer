@@ -1,0 +1,94 @@
+import 'package:barq_shared/barq_shared.dart';
+import 'package:flutter/material.dart';
+
+import 'home.dart';
+
+class TripView extends StatelessWidget {
+  const TripView({
+    super.key,
+    required this.session,
+    required this.trip,
+    required this.onChanged,
+    required this.onCancel,
+  });
+
+  final Session session;
+  final Map<String, dynamic> trip;
+  final Future<void> Function() onChanged;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final status = trip['status'];
+    final beforeStart = status != 'IN_PROGRESS';
+    // A ride's code is used at the start, a parcel's at delivery.
+    final parcel = trip['service'] == 'PARCEL';
+    return Column(
+      children: [
+        Expanded(
+          child: MapView(
+            appId: appId,
+            pickup: point(trip, 'pickup'),
+            dropoff: point(trip, 'dropoff'),
+            driver: trip['driverLat'] == null ? null : point(trip, 'driver'),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  tripStatus(context, status, parcel: parcel),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                Text(
+                  '${money(trip['fare'], '${trip['currency']}')} · ${paymentName(context, trip['paymentMethod'])}',
+                  textAlign: TextAlign.center,
+                ),
+                if ((beforeStart || parcel) && trip['startCode'] != null) ...[
+                  const SizedBox(height: 8),
+                  Text(parcel ? s.deliveryCodeHelp : s.startCodeHelp, textAlign: TextAlign.center),
+                  Text(
+                    '${trip['startCode']}',
+                    textAlign: TextAlign.center,
+                    textDirection: TextDirection.ltr,
+                    style: Theme.of(context).textTheme.displaySmall?.copyWith(letterSpacing: 12),
+                  ),
+                ],
+                ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.person)),
+                  title: Text('${trip['driverName'] ?? ''}  ${stars(trip['otherRating'])}'),
+                  subtitle: Text(vehicleLine(trip)),
+                  trailing: IconButton.filledTonal(
+                    tooltip: s.call,
+                    icon: const Icon(Icons.call),
+                    onPressed: () => openLink(Uri(scheme: 'tel', path: '${trip['driverPhone']}')),
+                  ),
+                ),
+                if (trip['canCancel'] == true)
+                  ActionButton(
+                    label: s.cancelTrip,
+                    outlined: true,
+                    onPressed: () async {
+                      if (!await confirm(context, s.cancelTripAsk)) return;
+                      onCancel();
+                      try {
+                        await session.api.post('/api/customer/trips/${trip['id']}/cancel');
+                      } finally {
+                        await onChanged();
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
