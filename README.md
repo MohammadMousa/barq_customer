@@ -24,8 +24,9 @@ Screenshots use fictional people and phone numbers; map labels follow the map pr
 
 ## Run
 
-Needs the [`barq`](https://github.com/MohammadMousa/barq) backend running and `barq_shared` in the folder next to this
-one (it is not published separately yet, so keep the folders side by side):
+Needs the [`barq`](https://github.com/MohammadMousa/barq) backend running and
+[`barq_shared`](https://github.com/MohammadMousa/barq_shared) in the folder next to this one (the app depends on it by
+path, so keep the folders side by side):
 
 ```
 git/
