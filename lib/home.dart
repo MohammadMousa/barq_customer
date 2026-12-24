@@ -141,5 +141,6 @@ class _CustomerHomeState extends State<CustomerHome> {
 /// letters and digits of a plate keep their order next to text of the other direction.
 String vehicleLine(Map<String, dynamic> item) => [
   isolate([item['color'], item['make'], item['model']].where((v) => v != null && '$v'.isNotEmpty).join(' ')),
-  isolate('${item['plate'] ?? ''}'),
+  // A plate is not broken across two lines.
+  isolate('${item['plate'] ?? ''}'.replaceAll(' ', '\u00A0')),
 ].where((v) => v.isNotEmpty).join(' · ');

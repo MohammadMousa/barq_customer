@@ -6,8 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Layout at 360x800, the common small phone, in both languages, with long Arabic-length texts.
-Widget app(String lang, Widget child) => MaterialApp(
+Widget app(String lang, Widget child, {Brightness brightness = Brightness.light}) => MaterialApp(
   locale: Locale(lang),
+  theme: barqTheme(BarqKind.client, brightness),
   localizationsDelegates: S.localizationsDelegates,
   supportedLocales: S.supportedLocales,
   home: Scaffold(body: child),
@@ -48,46 +49,63 @@ const request = {
 void main() {
   for (final lang in ['en', 'ar']) {
     for (final scale in [1.0, 1.3]) {
-      testWidgets('trip, offers fit ($lang, text x$scale)', (tester) async {
-        tester.view.physicalSize = const Size(360, 800);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final session = Session(AppKind.customer);
-        Widget scaled(Widget w) => MediaQuery(
-          data: MediaQueryData(size: const Size(360, 800), textScaler: TextScaler.linear(scale)),
-          child: app(lang, w),
-        );
-        await tester.pumpWidget(
-          scaled(TripView(session: session, trip: trip, onChanged: () async {}, onCancel: () {})),
-        );
-        await tester.pump();
-        expect(tester.takeException(), isNull);
-        final offers = [
-          for (var i = 1; i <= 3; i++)
-            {
-              'id': i,
-              'driverName': 'عبدالله بن محمد العتيبي',
-              'rating': 4.9,
-              'price': 28 + i,
-              'completedTrips': 1234,
-              'metresToPickup': 900,
-              'color': 'White',
-              'make': 'Toyota',
-              'model': 'Land Cruiser',
-              'plate': 'ABC 1234',
-            },
-        ];
-        await tester.pumpWidget(
-          scaled(
-            OffersView(session: session, request: request, offers: offers, onChanged: () async {}, onCancel: () {}),
-          ),
-        );
-        await tester.pump();
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(scaled(NewRideView(session: session, onCreated: () async {})));
-        await tester.pump();
-        expect(tester.takeException(), isNull);
-      });
+      for (final dark in [false, true]) {
+        for (final service in ['RIDE', 'PARCEL']) {
+          testWidgets('trip, offers fit ($service, $lang, text x$scale, ${dark ? 'dark' : 'light'})', (tester) async {
+            tester.view.physicalSize = const Size(360, 800);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            final session = Session(AppKind.customer);
+            Widget scaled(Widget w) => MediaQuery(
+              data: MediaQueryData(size: const Size(360, 800), textScaler: TextScaler.linear(scale)),
+              child: app(lang, w, brightness: dark ? Brightness.dark : Brightness.light),
+            );
+            await tester.pumpWidget(
+              scaled(
+                TripView(
+                  session: session,
+                  trip: {...trip, 'service': service},
+                  onChanged: () async {},
+                  onCancel: () {},
+                ),
+              ),
+            );
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            final offers = [
+              for (var i = 1; i <= 3; i++)
+                {
+                  'id': i,
+                  'driverName': 'عبدالله بن محمد العتيبي',
+                  'rating': 4.9,
+                  'price': 28 + i,
+                  'completedTrips': 1234,
+                  'metresToPickup': 900,
+                  'color': 'White',
+                  'make': 'Toyota',
+                  'model': 'Land Cruiser',
+                  'plate': 'ABC 1234',
+                },
+            ];
+            await tester.pumpWidget(
+              scaled(
+                OffersView(
+                  session: session,
+                  request: {...request, 'service': service},
+                  offers: offers,
+                  onChanged: () async {},
+                  onCancel: () {},
+                ),
+              ),
+            );
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(scaled(NewRideView(session: session, onCreated: () async {})));
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
     }
   }
 }

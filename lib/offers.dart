@@ -50,6 +50,7 @@ class OffersView extends StatelessWidget {
               appId: appId,
               pickup: point(request, 'pickup'),
               dropoff: point(request, 'dropoff'),
+              searching: offers.isEmpty,
               bottomCovered: box.maxHeight * ((offers.isEmpty ? _emptySheet : _openSheet) - _minSheet),
             ),
           ),
@@ -60,93 +61,139 @@ class OffersView extends StatelessWidget {
             minChildSize: _minSheet,
             maxChildSize: 0.9,
             snap: true,
-            builder: (context, controller) => Material(
-              elevation: 8,
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              clipBehavior: Clip.antiAlias,
-              child: ListView(
-                controller: controller,
-                padding: const EdgeInsets.only(bottom: 12),
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      margin: const EdgeInsets.symmetric(vertical: 8),
-                      decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(2)),
-                    ),
+            builder: (context, controller) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(context.tokens.sheetRadius)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.2),
+                    blurRadius: 12,
+                    offset: const Offset(0, -2),
                   ),
-                  ListTile(
-                    title: Text(
-                      offers.isEmpty ? s.waitingOffers : s.offersCount(offers.length, count(offers.length)),
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    subtitle: Text(
-                      '${money(request['proposedPrice'], currency)} · ${kmText(request['distanceMetres'])}',
-                    ),
-                    trailing: offers.isEmpty
-                        ? const SizedBox.square(dimension: 24, child: CircularProgressIndicator())
-                        : null,
-                  ),
-                  for (final offer in offers)
-                    Card(
-                      key: ValueKey(offer['id']),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                ],
+              ),
+              position: DecorationPosition.background,
+              child: ClipRRect(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(context.tokens.sheetRadius)),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListView(
+                    controller: controller,
+                    padding: const EdgeInsets.only(bottom: 12),
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.outlineVariant,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      ListTile(
+                        title: Row(
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${offer['driverName'] ?? ''}  ${stars(offer['rating'])}',
-                                    style: Theme.of(context).textTheme.titleMedium,
-                                  ),
-                                ),
-                                Text(money(offer['price'], currency), style: Theme.of(context).textTheme.titleLarge),
-                              ],
-                            ),
-                            Text(vehicleLine(offer)),
-                            Text(
-                              [
-                                s.tripsDone(count(offer['completedTrips'])),
-                                if (offer['metresToPickup'] != null) s.away(km(offer['metresToPickup'])),
-                              ].join(' · '),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                ActionButton(
-                                  label: s.reject,
-                                  outlined: true,
-                                  onPressed: () => _call('/api/customer/offers/${offer['id']}/reject'),
-                                ),
-                                const SizedBox(width: 8),
-                                ActionButton(
-                                  label: s.accept,
-                                  onPressed: () => _call('/api/customer/offers/${offer['id']}/accept'),
-                                ),
-                              ],
+                            // Offers are arriving right now: the live colour.
+                            if (offers.isNotEmpty) ...[
+                              DecoratedBox(
+                                decoration: BoxDecoration(color: context.tokens.spark, shape: BoxShape.circle),
+                                child: const SizedBox.square(dimension: 10),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Text(
+                                offers.isEmpty ? s.waitingOffers : s.offersCount(offers.length, count(offers.length)),
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
                             ),
                           ],
                         ),
+                        subtitle: Text(
+                          '${money(request['proposedPrice'], currency)} · ${kmText(request['distanceMetres'])}',
+                        ),
+                        trailing: offers.isEmpty
+                            ? PulseRing(
+                                size: 44,
+                                child: Icon(
+                                  request['service'] == 'PARCEL' ? Icons.inventory_2_outlined : Icons.local_taxi,
+                                  size: 20,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              )
+                            : null,
                       ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                    child: ActionButton(
-                      label: s.cancelRequest,
-                      outlined: true,
-                      onPressed: () {
-                        onCancel();
-                        return _call('/api/customer/requests/${request['id']}/cancel');
-                      },
-                    ),
+                      for (final offer in offers)
+                        Card(
+                          key: ValueKey(offer['id']),
+                          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${offer['driverName'] ?? ''}  ${stars(offer['rating'])}',
+                                        style: Theme.of(context).textTheme.titleMedium,
+                                      ),
+                                    ),
+                                    Text(
+                                      money(offer['price'], currency),
+                                      style: Theme.of(context).textTheme.titleLarge,
+                                    ),
+                                  ],
+                                ),
+                                Text(vehicleLine(offer)),
+                                Text(
+                                  [
+                                    s.tripsDone(count(offer['completedTrips'])),
+                                    if (offer['metresToPickup'] != null) s.away(km(offer['metresToPickup'])),
+                                  ].join(' · '),
+                                ),
+                                const SizedBox(height: 8),
+                                // Accept first, the quiet reject after it; wraps rather than overflowing at large text.
+                                Wrap(
+                                  alignment: WrapAlignment.end,
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    ActionButton(
+                                      label: s.accept,
+                                      compact: true,
+                                      onPressed: () => _call('/api/customer/offers/${offer['id']}/accept'),
+                                    ),
+                                    ActionButton(
+                                      label: s.reject,
+                                      tonal: true,
+                                      compact: true,
+                                      onPressed: () => _call('/api/customer/offers/${offer['id']}/reject'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: ActionButton(
+                          label: s.cancelRequest,
+                          outlined: true,
+                          onPressed: () {
+                            onCancel();
+                            return _call('/api/customer/requests/${request['id']}/cancel');
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
