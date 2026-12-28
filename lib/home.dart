@@ -119,6 +119,7 @@ class _CustomerHomeState extends State<CustomerHome> {
         } else {
           body = NewRideView(
             session: widget.session,
+            scheduled: ((data['scheduled'] as List?) ?? const []).cast<Map<String, dynamic>>(),
             onCreated: () {
               _cancelledByMe = false;
               return _live.refresh();
@@ -130,6 +131,7 @@ class _CustomerHomeState extends State<CustomerHome> {
           offline: _live.offline,
           unread: (data?['unread'] as int?) ?? 0,
           onNotificationsClosed: _live.refresh,
+          footerMenu: [PageLinks(widget.session, const ['terms', 'privacy', 'faq', 'safety-tips'])],
           body: body,
         );
       },

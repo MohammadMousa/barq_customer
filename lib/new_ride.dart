@@ -7,9 +7,12 @@ import 'home.dart';
 import 'place_search.dart';
 
 class NewRideView extends StatefulWidget {
-  const NewRideView({super.key, required this.session, required this.onCreated});
+  const NewRideView({super.key, required this.session, required this.onCreated, this.scheduled = const []});
 
   final Session session;
+
+  /// Bookings waiting for their time (`scheduled` of the current state).
+  final List<Map<String, dynamic>> scheduled;
   final Future<void> Function() onCreated;
 
   @override
@@ -22,8 +25,14 @@ class _NewRideViewState extends State<NewRideView> {
   LatLng? _me;
   LatLng? _pickup;
   LatLng? _dropoff;
-  bool _settingPickup = true;
+  // Which place the map and search set next: 0 pickup, 1 destination, 2 and up the stops in order.
+  int _target = 0;
+  final List<_Stop> _stops = [];
   int _passengers = 1;
+
+  // "Later": the country's clock reading, turned into an instant only when sending.
+  bool _later = false;
+  DateTime? _when;
 
   // What the server offers right now: services and parcel categories.
   Map<String, dynamic>? _config;
@@ -74,7 +83,7 @@ class _NewRideViewState extends State<NewRideView> {
       return;
     }
     setState(() => _me = here);
-    if (_pickup == null || asked) _setPoint(here, pickup: true);
+    if (_pickup == null || asked) _setPoint(here, target: 0);
   }
 
   Future<void> _search() async {
@@ -82,18 +91,22 @@ class _NewRideViewState extends State<NewRideView> {
       context,
       MaterialPageRoute<Place>(builder: (_) => PlaceSearch(session: widget.session)),
     );
-    if (place != null && mounted) _setPoint(place.point, pickup: _settingPickup, address: place.label);
+    if (place != null && mounted) _setPoint(place.point, target: _target, address: place.label);
   }
 
-  void _setPoint(LatLng point, {required bool pickup, String? address}) {
+  void _setPoint(LatLng point, {required int target, String? address}) {
     setState(() {
-      if (pickup) {
+      if (target == 0) {
         _pickup = point;
         _pickupAddress = address;
-        _settingPickup = false;
-      } else {
+        _target = 1;
+      } else if (target == 1) {
         _dropoff = point;
         _dropoffAddress = address;
+      } else if (target - 2 < _stops.length) {
+        _stops[target - 2]
+          ..point = point
+          ..address = address;
       }
       _key = null;
     });
@@ -101,6 +114,38 @@ class _NewRideViewState extends State<NewRideView> {
   }
 
   Map<String, double> _json(LatLng p) => {'lat': p.latitude, 'lng': p.longitude};
+
+  bool get _stopsOn => widget.session.feature('multiple_stops') && !_parcel;
+
+  // The server answered and offers no way to pay: nothing can be requested.
+  bool get _noPayment => _config != null && (_config!['paymentMethods'] as List? ?? []).isEmpty;
+
+  int get _maxStops => (_config?['maxStops'] as num?)?.toInt() ?? 3;
+
+  // The stops that have a place, in the form the server takes.
+  List<Map<String, Object?>> get _stopsJson => [
+    if (_stopsOn)
+      for (final stop in _stops)
+        if (stop.point != null) {..._json(stop.point!), 'address': ?stop.address},
+  ];
+
+  void _addStop() {
+    if (_stops.length >= _maxStops) return;
+    setState(() {
+      _stops.add(_Stop());
+      _target = 1 + _stops.length;
+    });
+  }
+
+  void _removeStop(int index) {
+    final had = _stops[index].point != null;
+    setState(() {
+      _stops.removeAt(index);
+      _target = 1;
+      _key = null;
+    });
+    if (had) _loadEstimate();
+  }
 
   Future<void> _loadEstimate() async {
     final pickup = _pickup, dropoff = _dropoff;
@@ -112,7 +157,11 @@ class _NewRideViewState extends State<NewRideView> {
     });
     try {
       final estimate =
-          await widget.session.api.post('/api/customer/estimate', {'pickup': _json(pickup), 'dropoff': _json(dropoff)})
+          await widget.session.api.post('/api/customer/estimate', {
+                'pickup': _json(pickup),
+                'dropoff': _json(dropoff),
+                if (_stopsJson.isNotEmpty) 'stops': _stopsJson,
+              })
               as Map<String, dynamic>;
       // An answer for points that have since moved is ignored.
       if (!mounted || number != _estimateNo) return;
@@ -146,6 +195,14 @@ class _NewRideViewState extends State<NewRideView> {
       await showMessage(context, S.of(context).errParcelFields);
       return;
     }
+    if (_scheduling && _later && _when == null) {
+      await showMessage(context, S.of(context).chooseTime);
+      return;
+    }
+    if (_stopsOn && _stops.any((x) => x.point == null)) {
+      await showMessage(context, S.of(context).stopsFirst);
+      return;
+    }
     _key ??= List.generate(32, (_) => Random.secure().nextInt(16).toRadixString(16)).join();
     try {
       await widget.session.api.post(
@@ -155,6 +212,7 @@ class _NewRideViewState extends State<NewRideView> {
           'dropoff': _json(_dropoff!),
           'pickupAddress': ?_pickupAddress,
           'dropoffAddress': ?_dropoffAddress,
+          if (_stopsJson.isNotEmpty) 'stops': _stopsJson,
           'paymentMethod': _payment,
           'service': _parcel ? 'PARCEL' : 'RIDE',
           if (!_parcel) 'passengers': _passengers,
@@ -168,6 +226,7 @@ class _NewRideViewState extends State<NewRideView> {
             },
           'notes': _notes.text,
           'price': price,
+          if (_scheduling && _later) 'scheduledAt': zoneInstant(_when!).toIso8601String(),
         },
         {'Idempotency-Key': _key!},
       );
@@ -177,7 +236,46 @@ class _NewRideViewState extends State<NewRideView> {
       rethrow;
     }
     _key = null;
+    final booked = _scheduling && _later;
+    if (booked) {
+      _later = false;
+      _when = null;
+    }
     await widget.onCreated();
+    if (booked && mounted) await showMessage(context, S.of(context).bookedDone);
+  }
+
+  bool get _scheduling => widget.session.feature('scheduled_rides');
+
+  Future<void> _pickTime() async {
+    final today = zoneClock(DateTime.now().toUtc());
+    final start = DateTime(today.year, today.month, today.day);
+    final rules = _config?['scheduling'] as Map?;
+    final lead = (rules?['minLeadMinutes'] as num?)?.toInt() ?? 30;
+    final days = (rules?['maxDays'] as num?)?.toInt() ?? 7;
+    final first = _when ?? today.add(Duration(minutes: lead + 30));
+    final date = await showDatePicker(
+      context: context,
+      initialDate: DateTime(first.year, first.month, first.day),
+      firstDate: start,
+      lastDate: start.add(Duration(days: days + 1)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay(hour: first.hour, minute: first.minute));
+    if (time == null || !mounted) return;
+    setState(() {
+      _when = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      _key = null;
+    });
+  }
+
+  Future<void> _cancelBooking(Map<String, dynamic> booking) async {
+    try {
+      await widget.session.api.post('/api/customer/requests/${booking['id']}/cancel');
+      await widget.onCreated();
+    } on ApiException catch (e) {
+      if (mounted) await showMessage(context, errorText(context, e));
+    }
   }
 
   @override
@@ -252,10 +350,11 @@ class _NewRideViewState extends State<NewRideView> {
                     appId: appId,
                     pickup: _pickup,
                     dropoff: _dropoff,
+                    stops: [if (_stopsOn) for (final x in _stops) ?x.point],
                     path: path,
                     focus: _me,
                     bottomCovered: context.tokens.sheetRadius,
-                    onTap: (p) => _setPoint(p, pickup: _settingPickup),
+                    onTap: (p) => _setPoint(p, target: _target),
                   ),
                   // The sheet's rounded top edge, drawn over the foot of the map.
                   PositionedDirectional(
@@ -291,6 +390,26 @@ class _NewRideViewState extends State<NewRideView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (_scheduling && widget.scheduled.isNotEmpty) ...[
+                        Text(s.bookedRides, style: Theme.of(context).textTheme.labelLarge),
+                        for (final b in widget.scheduled)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(b['service'] == 'PARCEL' ? Icons.inventory_2 : Icons.schedule),
+                            title: Text(s.bookedFor(zoneText(b['scheduledAt']))),
+                            subtitle: Text(
+                              [b['pickupAddress'], b['dropoffAddress']]
+                                  .where((v) => v != null && '$v'.isNotEmpty)
+                                  .map((v) => '$v')
+                                  .join(' → '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: TextButton(onPressed: () => _cancelBooking(b), child: Text(s.cancelBooking)),
+                          ),
+                        const Divider(),
+                      ],
                       if (_config?['services']['ride'] == true && _config?['services']['parcel'] == true) ...[
                         Row(
                           children: [
@@ -331,23 +450,48 @@ class _NewRideViewState extends State<NewRideView> {
                         label: s.pickup,
                         value: _pickup == null ? s.tapPickup : (_pickupAddress ?? s.pinnedPlace),
                         empty: _pickup == null,
-                        active: _settingPickup,
+                        active: _target == 0,
                         marker: _Marker.pickup,
-                        onTap: () => setState(() => _settingPickup = true),
+                        onTap: () => setState(() => _target = 0),
                         onSearch: _config?['addressSearch'] == true ? _search : null,
                         searchTooltip: s.searchAddress,
                       ),
                       const SizedBox(height: 8),
+                      if (_stopsOn)
+                        for (var i = 0; i < _stops.length; i++) ...[
+                          _PlaceField(
+                            label: s.stopLabel('${i + 1}'),
+                            value: _stops[i].point == null ? s.tapStop : (_stops[i].address ?? s.pinnedPlace),
+                            empty: _stops[i].point == null,
+                            active: _target == i + 2,
+                            marker: _Marker.stop,
+                            onTap: () => setState(() => _target = i + 2),
+                            onSearch: _config?['addressSearch'] == true ? _search : null,
+                            searchTooltip: s.searchAddress,
+                            onRemove: () => _removeStop(i),
+                            removeTooltip: s.removeStop,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                       _PlaceField(
                         label: s.dropoff,
                         value: _dropoff == null ? s.tapDropoff : (_dropoffAddress ?? s.pinnedPlace),
                         empty: _dropoff == null,
-                        active: !_settingPickup,
+                        active: _target == 1,
                         marker: _Marker.dropoff,
-                        onTap: () => setState(() => _settingPickup = false),
+                        onTap: () => setState(() => _target = 1),
                         onSearch: _config?['addressSearch'] == true ? _search : null,
                         searchTooltip: s.searchAddress,
                       ),
+                      if (_stopsOn && _stops.length < _maxStops)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            onPressed: _addStop,
+                            icon: const Icon(Icons.add_location_alt_outlined),
+                            label: Text(s.addStop),
+                          ),
+                        ),
                       const SizedBox(height: 12),
                       if (_pickup == null || _dropoff == null)
                         const SizedBox.shrink()
@@ -443,7 +587,37 @@ class _NewRideViewState extends State<NewRideView> {
                           decoration: InputDecoration(labelText: _parcel ? s.notesParcel : s.notes, counterText: ''),
                         ),
                         const SizedBox(height: 8),
-                        ActionButton(label: _parcel ? s.requestParcel : s.requestRide, onPressed: _submit),
+                        if (_scheduling) ...[
+                          SegmentedButton<bool>(
+                            segments: [
+                              ButtonSegment(value: false, label: Text(s.rideNow), icon: const Icon(Icons.bolt)),
+                              ButtonSegment(value: true, label: Text(s.rideLater), icon: const Icon(Icons.schedule)),
+                            ],
+                            selected: {_later},
+                            onSelectionChanged: (v) => setState(() {
+                              _later = v.first;
+                              _key = null;
+                            }),
+                          ),
+                          if (_later)
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.event),
+                              onPressed: _pickTime,
+                              label: Text(_when == null ? s.chooseTime : zoneText(zoneInstant(_when!).toIso8601String())),
+                            ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (_noPayment)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(s.noPaymentMethod, textAlign: TextAlign.center),
+                          ),
+                        ActionButton(
+                          label: _scheduling && _later
+                              ? (_parcel ? s.bookParcel : s.bookRide)
+                              : (_parcel ? s.requestParcel : s.requestRide),
+                          onPressed: _noPayment ? null : _submit,
+                        ),
                       ],
                     ],
                   ),
@@ -516,7 +690,13 @@ class _ChoiceCard extends StatelessWidget {
   }
 }
 
-enum _Marker { pickup, dropoff }
+enum _Marker { pickup, stop, dropoff }
+
+/// A stop being set: empty until a place is chosen.
+class _Stop {
+  LatLng? point;
+  String? address;
+}
 
 /// A place on the request: a rounded field that says where it is, and is the one the next map tap sets when active.
 class _PlaceField extends StatelessWidget {
@@ -529,6 +709,8 @@ class _PlaceField extends StatelessWidget {
     required this.onTap,
     required this.onSearch,
     required this.searchTooltip,
+    this.onRemove,
+    this.removeTooltip = '',
   });
 
   final String label;
@@ -539,6 +721,8 @@ class _PlaceField extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onSearch;
   final String searchTooltip;
+  final VoidCallback? onRemove;
+  final String removeTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -562,7 +746,7 @@ class _PlaceField extends StatelessWidget {
                 height: 14,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: marker == _Marker.dropoff ? colors.primary : colors.surface,
+                  color: marker == _Marker.pickup ? colors.surface : colors.primary,
                   border: Border.all(color: colors.primary, width: 3),
                 ),
               ),
@@ -586,6 +770,7 @@ class _PlaceField extends StatelessWidget {
               ),
               if (active && onSearch != null)
                 IconButton(tooltip: searchTooltip, onPressed: onSearch, icon: const Icon(Icons.search)),
+              if (onRemove != null) IconButton(tooltip: removeTooltip, onPressed: onRemove, icon: const Icon(Icons.close)),
             ],
           ),
         ),

@@ -50,6 +50,7 @@ class OffersView extends StatelessWidget {
               appId: appId,
               pickup: point(request, 'pickup'),
               dropoff: point(request, 'dropoff'),
+              stopMarks: stopsOf(request),
               searching: offers.isEmpty,
               bottomCovered: box.maxHeight * ((offers.isEmpty ? _emptySheet : _openSheet) - _minSheet),
             ),

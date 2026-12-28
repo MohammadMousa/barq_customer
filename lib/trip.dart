@@ -33,6 +33,7 @@ class TripView extends StatelessWidget {
                 appId: appId,
                 pickup: point(trip, 'pickup'),
                 dropoff: point(trip, 'dropoff'),
+                stopMarks: stopsOf(trip),
                 driver: trip['driverLat'] == null ? null : point(trip, 'driver'),
                 parcel: parcel,
                 bottomCovered: context.tokens.sheetRadius,
@@ -100,6 +101,21 @@ class TripView extends StatelessWidget {
                       style: Theme.of(context).textTheme.displaySmall?.copyWith(letterSpacing: 12),
                     ),
                   ],
+                  for (final stop in ((trip['stops'] as List?) ?? const []).cast<Map<String, dynamic>>())
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: stop['reachedAt'] != null
+                          ? Icon(Icons.check_circle, color: context.tokens.spark)
+                          : const Icon(Icons.radio_button_unchecked),
+                      title: Text(
+                        '${s.stopLabel('${(stop['position'] as num?)?.toInt() ?? 0}')}'
+                        '${stop['address'] == null ? '' : ' · ${stop['address']}'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: stop['reachedAt'] != null ? Text(s.stopReached) : null,
+                    ),
                   ListTile(
                     leading: const CircleAvatar(child: Icon(Icons.person)),
                     title: Text('${trip['driverName'] ?? ''}  ${stars(trip['otherRating'])}'),

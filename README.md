@@ -4,6 +4,10 @@ The Barq customer app (Flutter, Android): the customer proposes a price for a ri
 offers, and the customer picks one. Part of [Barq](https://github.com/MohammadMousa/barq), a ride-hailing and parcel
 delivery marketplace where drivers compete on price.
 
+[![Barq demo: a ride and a parcel from request to payment](https://img.youtube.com/vi/KdCxQNa-VtM/maxresdefault.jpg)](https://youtu.be/KdCxQNa-VtM)
+
+Watch the demo of the whole Barq marketplace.
+
 | New request | Offers | Parcel on the way |
 |---|---|---|
 | ![New ride request with a proposed price](docs/screenshots/05_new_ride_price.png) | ![Offers from nearby drivers](docs/screenshots/01_offers.png) | ![A parcel on its way, with the delivery code](docs/screenshots/02_parcel_on_the_way.png) |
